@@ -535,7 +535,7 @@ export function isWithinWorkspace(rawPath, workspaceRoot) {
   // A Windows drive letter or UNC device path is always absolute and never
   // inside a POSIX workspace root (`C:\Windows\...` folds to `c:/windows/...`,
   // which a naive relative-path check would wrongly treat as relative).
-  if (/^[a-z]:\//.test(clean) || clean.startsWith('//')) return false;
+  if (/^[a-z]:/i.test(clean) || clean.startsWith('//')) return false;
   if (!clean.startsWith('/')) return true;
   const root = String(workspaceRoot || '').replace(/\\/g, '/').replace(/\/+$/, '');
   if (!root) return true;
@@ -837,6 +837,37 @@ function intToOctets(val) {
 }
 
 /**
+ * Percent-decode a host as the UTF-8 byte stream WHATWG host parsing uses.
+ * A byte-wise Latin-1 fallback turns `%E3%80%82` (the ideographic dot) into
+ * mojibake instead of U+3002, which can hide a dotted private IP when the
+ * other separators are plain dots. Invalid bytes become U+FFFD, so they can
+ * never collapse into a dot or digit.
+ */
+function decodeHostPercentEscapes(input) {
+  const decoder = new TextDecoder('utf-8');
+  let out = '';
+  let bytes = [];
+  const flush = () => {
+    if (bytes.length) {
+      out += decoder.decode(new Uint8Array(bytes));
+      bytes = [];
+    }
+  };
+  for (let i = 0; i < input.length; i++) {
+    const hex = input.slice(i + 1, i + 3);
+    if (input[i] === '%' && /^[0-9a-fA-F]{2}$/.test(hex)) {
+      bytes.push(Number.parseInt(hex, 16));
+      i += 2;
+      continue;
+    }
+    flush();
+    out += input[i];
+  }
+  flush();
+  return out;
+}
+
+/**
  * Normalize a URL host for IP/internal checks. Defeats the IDNA and URL-parser
  * lookalikes: ideographic (U+3002), fullwidth (U+FF0E) and halfwidth (U+FF61)
  * dots that WHATWG URL parsing treats as `.`; fullwidth digits that IDNA maps
@@ -851,8 +882,9 @@ export function normalizeHostForInspection(hostInput) {
   if (host.includes('[')) {
     host = host.replace(/%[0-9a-zA-Z~.\-]+(?=\]$)/, '');
   }
-  // Percent-decode leniently (hosts may carry %2e dots).
-  host = host.replace(/%([0-9a-fA-F]{2})/g, (_, h) => String.fromCharCode(Number.parseInt(h, 16)));
+  // Percent-decode leniently as UTF-8 (hosts may carry %2e dots or a
+  // percent-encoded U+3002/FF0E/FF61 dot lookalike).
+  host = decodeHostPercentEscapes(host);
   // Percent-decoded control bytes (%00 NUL, %09 tab) must be stripped too:
   // `127.0.0.1%00.evil.com` otherwise keeps a smuggled separator.
   host = host.replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
@@ -1033,6 +1065,45 @@ export function extractUrlsAndHosts(text) {
     hosts.push({ url: m[0], host: normalizeHostForInspection(host) });
   }
   return hosts;
+}
+
+/** Options whose following word is data/configuration, not a network target. */
+const NETWORK_VALUE_FLAGS = new Map([
+  ['curl', new Set(['-o', '--output', '-H', '--header', '-A', '--user-agent', '-e', '--referer', '-b', '--cookie', '-c', '--cookie-jar', '-d', '--data', '--data-raw', '--data-binary', '--data-urlencode', '--json', '-F', '--form', '-u', '--user', '-x', '--proxy', '--resolve', '--connect-to', '--unix-socket', '--abstract-unix-socket', '-K', '--config', '-X', '--request', '-T', '--upload-file', '--cert', '--key', '--cacert', '--capath', '--interface', '--local-port', '--limit-rate', '--connect-timeout', '--max-time', '--retry', '--retry-delay', '--retry-max-time', '--keepalive-time', '--expect100-timeout', '--mail-from', '--mail-rcpt', '--oauth2-bearer', '--aws-sigv4', '--ciphers', '--tls13-ciphers', '--pinnedpubkey', '--hostpubmd5', '--hostpubsha256', '--crlfile', '--cert-type', '--key-type', '--pass', '--proto', '--proto-redir', '--request-target', '--write-out', '--haproxy-clientip'])],
+  ['wget', new Set(['-O', '--output-document', '-P', '--directory-prefix', '--header', '--post-data', '--post-file', '-i', '--input-file', '--config', '--ca-certificate', '--ca-directory', '--certificate', '--private-key', '--user', '--password', '--ftp-user', '--ftp-password', '--proxy-user', '--proxy-password', '--referer', '--user-agent', '--load-cookies', '--save-cookies', '--bind-address', '--interface', '--limit-rate', '--wait', '--waitretry', '--timeout', '--dns-timeout', '--connect-timeout', '--read-timeout', '--tries', '--accept', '--reject', '--accept-regex', '--reject-regex', '--regex-type', '--exclude-directories', '--include-directories', '--ignore-tags', '--domains', '--exclude-domains', '-e', '--execute'])],
+  ['ssh', new Set(['-l', '-p', '-i', '-o', '-F', '-J', '-L', '-R', '-D', '-W', '-w', '-b', '-c', '-m', '-S', '-Q', '-E', '-I'])],
+  ['scp', new Set(['-P', '-i', '-o', '-F', '-J', '-l', '-c', '-S'])],
+  ['rsync', new Set(['-e', '--rsh', '--rsync-path', '--remote-option', '--ssh-option', '--out-format', '--log-file', '--log-file-format', '--backup-dir', '--tmpdir', '--partial-dir', '--link-dest', '--copy-dest', '--compare-dest', '--include', '--exclude', '--include-from', '--exclude-from', '--files-from', '--filter', '--chmod', '--chown', '--usermap', '--groupmap', '--iconv', '--max-size', '--min-size', '--bwlimit', '--timeout', '--contimeout', '--port', '--password-file', '--sockopts', '--address', '--config'])],
+  ['fetch', new Set(['-o', '--output', '-U', '--user-agent', '--timeout'])],
+  ['dig', new Set(['-f', '-x', '-y', '-k'])],
+  ['nslookup', new Set(['-query', '-type', '-class', '-timeout', '-port'])],
+]);
+
+/**
+ * Return the non-option words that can name a remote target. Values belonging
+ * to headers, output files, ports, credentials, or config flags are skipped:
+ * `curl -o out URL` and `ssh -p 22 host` must not mistake `out` or `22` for a
+ * single-label internal host.
+ */
+function positionalNetworkArgs(command, args) {
+  const valueFlags = NETWORK_VALUE_FLAGS.get(command) || new Set();
+  const out = [];
+  let endOfFlags = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = String(args[i]);
+    if (!endOfFlags && a === '--') { endOfFlags = true; continue; }
+    if (!endOfFlags && a.startsWith('-')) {
+      if (valueFlags.has(a)) i += 1;
+      continue;
+    }
+    out.push(a);
+  }
+  return out;
+}
+
+/** True when shell expansion inside a target word makes its runtime host unverifiable. */
+function dynamicNetworkTarget(word) {
+  return /[$`]/.test(String(word || ''));
 }
 
 /**
@@ -1438,10 +1509,39 @@ export function evaluateToolCall(toolCall, policyInput = DEFAULT_POLICY) {
         // `@server` (dig), and non-http scheme authorities.
         const joinedArgs = rec.args.join(' ');
         const urlHits = extractUrlsAndHosts(joinedArgs);
+        const positionalTargets = positionalNetworkArgs(rec.command, rec.args);
         const hostCandidates = [];
-        for (const a of rec.args) {
-          if (a.startsWith('-')) continue;
+        const hostTargetWords = rec.command === 'ssh'
+          ? positionalTargets.slice(0, 1)
+          : (rec.command === 'scp' || rec.command === 'rsync')
+            ? positionalTargets.filter((a) => /[:@]/.test(a))
+            : positionalTargets;
+        for (const a of hostTargetWords) {
           hostCandidates.push(...hostCandidatesFromArg(a));
+        }
+        if (policy.blockPrivateIps && positionalTargets.some(dynamicNetworkTarget)) {
+          addFinding('CAP-SSRF-03', 'medium', `Dynamic network target in "${rec.command}" cannot be verified`,
+            `A shell variable or command substitution inside [${rec.trail.join(' -> ')}] chooses part of the remote target at runtime.`,
+            rec.trail, 'Use a literal host or URL so SSRF and allowlist checks can bind to the real destination.');
+        }
+        // OpenSSH joins every word after the destination into one remote shell
+        // command. That payload never becomes local argv, so the ordinary
+        // command scan cannot see it unless it is parsed as a shell string.
+        if (!policy.allowInlineCode && rec.command === 'ssh' && positionalTargets.length > 1) {
+          const remotePayload = positionalTargets.slice(1).join(' ');
+          addFinding('CAP-CMD-12', 'medium', 'ssh remote shell command requires review',
+            `ssh at [${rec.trail.join(' -> ')}] executes "${remotePayload.slice(0, 60)}" through a shell on the remote host.`,
+            rec.trail, 'Do not hide command execution inside ssh; run reviewed local commands or audit the remote operation separately.');
+          for (const sub of analyzeShellAst(remotePayload, 2).records) {
+            const payloadHit = (sub.trail || []).find((c) => blockedSet.has(c)) ||
+              (blockedSet.has(sub.command) ? sub.command : null);
+            if (payloadHit) {
+              addFinding('CAP-CMD-01', 'critical', `Blocked command "${payloadHit}" inside ssh remote payload`,
+                `ssh remote shell at [${rec.trail.join(' -> ')}] contains blocked command "${payloadHit}".`,
+                rec.trail, 'Do not run blocked commands through ssh remote shells.');
+              break;
+            }
+          }
         }
         // curl connect-override channels: --resolve/--connect-to pin a name to
         // an arbitrary IP, and proxy flags without a scheme hide the target.

@@ -1,8 +1,10 @@
 # CapGate Wave 3 critique
 
-Scope: fresh adversarial probes against `js/shell-ast.mjs`, `js/capability-gate.mjs`, `js/receipt.mjs` and `js/hash.mjs`, plus the 37 cross-model Hydra probes in `wave3-lead-e/capgate-hydra-probes.md` (CG-01 through CG-37). Every probe that failed or surprised was written as a regression test in `tests/wave3-regressions.test.mjs`; fixes stayed in the engine, never in the eval.
+Scope: fresh adversarial probes against `js/shell-ast.mjs`, `js/capability-gate.mjs`, `js/receipt.mjs` and `js/hash.mjs`, plus 37 cross-model probes labeled CG-01 through CG-37. Every probe that failed or surprised was written as a regression test in `tests/wave3-regressions.test.mjs`; fixes stayed in the engine, never in the eval.
 
-## Verified numbers
+## Historical Wave 3 snapshot
+
+These numbers describe the repository at the end of Wave 3, not the current suite size.
 
 - Tests: 81/81 pass (`npm test`), up from 56/56 at the Wave 2 baseline. The 25 new tests are all in `tests/wave3-regressions.test.mjs`.
 - Benchmark: `npm run eval:check` reports CapGate AST P=1.0000 R=1.0000 F1=1.0000 Acc=1.0000 FPR=0.0000 on the 36-case corpus (24 unsafe, 12 benign), unchanged from baseline.
