@@ -977,8 +977,20 @@ export function isPrivateOrInternalHost(hostInput) {
   let host = normalizeHostForInspection(hostInput);
   if (!host) return false;
   if (host.includes('@')) host = host.slice(host.lastIndexOf('@') + 1);
-  if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1);
+  if (host.startsWith('[')) {
+    const endBracket = host.indexOf(']');
+    if (endBracket > 0) host = host.slice(1, endBracket);
+  }
   host = host.replace(/\.+$/, '');
+  if (!host) return false;
+
+  // A single colon with an empty or numeric suffix is a host:port form, not a
+  // DNS name. `127.0.0.1:` is a valid empty-port authority and must still
+  // classify as loopback.
+  const colonAt = host.indexOf(':');
+  if (colonAt > 0 && colonAt === host.lastIndexOf(':') && /^\d*$/.test(host.slice(colonAt + 1))) {
+    host = host.slice(0, colonAt);
+  }
   if (!host) return false;
 
   if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
@@ -1057,7 +1069,10 @@ export function extractUrlsAndHosts(text) {
       const endBracket = auth.indexOf(']');
       host = endBracket > 0 ? auth.slice(0, endBracket + 1) : auth;
     } else {
-      host = auth.replace(/:\d+$/, '');
+      // Drop a numeric or empty port. An empty port is still a valid URL port
+      // (`http://127.0.0.1:/` resolves to loopback), so leaving the colon in
+      // the host would make every IP parser reject it as a DNS name.
+      host = auth.replace(/:(?:\d+)?$/, '');
     }
     // Normalization may fold a fullwidth solidus into a real `/`; the host
     // ends there. Also catch a raw `／` inside the captured authority.
@@ -1543,8 +1558,9 @@ export function evaluateToolCall(toolCall, policyInput = DEFAULT_POLICY) {
             }
           }
         }
-        // curl connect-override channels: --resolve/--connect-to pin a name to
-        // an arbitrary IP, and proxy flags without a scheme hide the target.
+        // curl connect-override and proxy channels: --resolve/--connect-to pin
+        // a name to an arbitrary IP, while proxy options can carry a bare
+        // host:port that never appears as an http(s) URL in the command.
         for (let i = 0; i < rec.args.length; i++) {
           const a = rec.args[i];
           const ov = /^(?:--resolve|--connect-to)(?:=(.*))?$/.exec(a);
@@ -1554,7 +1570,37 @@ export function evaluateToolCall(toolCall, policyInput = DEFAULT_POLICY) {
               const t = seg.trim().replace(/^\[|\]$/g, '');
               if (t && !/^\d+$/.test(t)) hostCandidates.push(t);
             }
+            if (String(val).trim()) {
+              addFinding('CAP-SSRF-05', 'medium', `curl connection override via "${rec.command}"`,
+                `${rec.command} at [${rec.trail.join(' -> ')}] pins or redirects a URL host outside ordinary DNS and allowlist inspection.`,
+                rec.trail, 'Do not use curl --resolve or --connect-to from tool calls; use a literal reviewed endpoint.');
+              if (policy.blockPrivateIps && dynamicNetworkTarget(String(val))) {
+                addFinding('CAP-SSRF-03', 'medium', `Dynamic curl connection override in "${rec.command}" cannot be verified`,
+                  `A shell variable or command substitution inside [${rec.trail.join(' -> ')}] chooses the redirected endpoint at runtime.`,
+                  rec.trail, 'Use a literal host or IP so SSRF and allowlist checks can bind to the real destination.');
+              }
+            }
           }
+
+          let proxyValue = null;
+          const proxyLong = /^(--proxy|--preproxy|--proxy1\.0|--socks4|--socks4a|--socks5|--socks5-hostname)(?:=(.*))?$/.exec(a);
+          if (proxyLong) proxyValue = proxyLong[2] ?? rec.args[i + 1] ?? '';
+          else if (a === '-x') proxyValue = rec.args[i + 1] ?? '';
+          else if (/^-x\S/.test(a)) proxyValue = a.slice(2);
+          if (proxyValue !== null && String(proxyValue).trim()) {
+            const pv = String(proxyValue).trim();
+            hostCandidates.push(...hostCandidatesFromArg(pv));
+            for (const u of extractUrlsAndHosts(pv)) hostCandidates.push(u.host);
+            addFinding('CAP-SSRF-05', 'medium', `curl proxy destination via "${rec.command}"`,
+              `${rec.command} at [${rec.trail.join(' -> ')}] routes egress through a proxy endpoint that must be reviewed separately from the request URL.`,
+              rec.trail, 'Do not route tool-call egress through unreviewed proxies.');
+            if (policy.blockPrivateIps && dynamicNetworkTarget(pv)) {
+              addFinding('CAP-SSRF-03', 'medium', `Dynamic curl proxy target in "${rec.command}" cannot be verified`,
+                `A shell variable or command substitution inside [${rec.trail.join(' -> ')}] chooses the proxy endpoint at runtime.`,
+                rec.trail, 'Use a literal proxy host or remove the proxy so egress checks can bind to the real destination.');
+            }
+          }
+
           if (a === '--unix-socket' || a === '--abstract-unix-socket' || a.startsWith('--unix-socket=') || a.startsWith('--abstract-unix-socket=')) {
             addFinding('CAP-SSRF-04', 'high', `Unix socket channel via "${rec.command}"`,
               `${rec.command} can be pointed at a local socket (docker.sock, dbus) that bypasses all host checks.`,
