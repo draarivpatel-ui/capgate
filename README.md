@@ -1,6 +1,6 @@
 # CapGate
 
-**Live studio:** [https://aariv.me/capgate/](https://aariv.me/capgate/)
+**Live studio:** [https://aariv.xyz/capgate/](https://aariv.xyz/capgate/)
 
 CapGate is a firewall for the tool calls an autonomous coding agent makes. Before a `shell_exec`, `fs_read`, `fs_write`, `http_fetch` or `env_read` call runs, CapGate parses it, unwraps every layer of nested shell (`env`, `timeout`, `nohup`, `xargs`, `sh -c`, heredocs piped into `bash`, command substitution, interpreters fed code on stdin), and checks each real command, path, URL and variable against a typed capability policy. It runs offline in the browser or in Node, with no dependencies and no network access.
 
