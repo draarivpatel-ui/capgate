@@ -372,6 +372,17 @@ textarea {
   box-shadow: var(--shadow);
 }
 
+.problem-statement {
+  max-width: 74ch;
+  margin-bottom: 16px;
+  color: var(--ink);
+  font-size: clamp(1.05rem, 0.98rem + 0.6vw, 1.45rem);
+  font-weight: 700;
+  line-height: 1.32;
+  letter-spacing: -0.018em;
+  text-wrap: balance;
+}
+
 .proof-head {
   display: flex;
   align-items: center;
@@ -379,6 +390,37 @@ textarea {
   gap: 12px;
   flex-wrap: wrap;
   margin-bottom: 16px;
+}
+
+.judge-proof {
+  display: grid;
+  grid-template-columns: minmax(120px, auto) minmax(0, 1fr);
+  gap: 4px 14px;
+  align-items: center;
+  margin: -4px 0 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.judge-proof strong {
+  font-size: 0.84rem;
+}
+
+.judge-proof p {
+  color: var(--ink-2);
+  font-size: 0.86rem;
+}
+
+.judge-proof[data-state="run"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.judge-proof[data-state="done"] {
+  border-color: var(--allow);
+  background: var(--allow-soft);
 }
 
 .proof-controls {
@@ -1522,6 +1564,10 @@ textarea {
     flex: 1 1 auto;
   }
 
+  .judge-proof {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .kpi-strip,
   .tool-inputs {
     grid-template-columns: minmax(0, 1fr);
@@ -2145,6 +2191,7 @@ textarea {
   .skip-link,
   .topbar-actions,
   .proof-controls,
+  .judge-proof,
   .family-chips,
   .attack-edit,
   .attack-live,

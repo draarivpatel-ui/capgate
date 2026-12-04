@@ -45,13 +45,20 @@
 
   <main class="page">
     <section id="proof" class="proof" aria-labelledby="proof-heading">
+      <p class="problem-statement">Agent tool guards that inspect only raw text or the first word miss the nested commands they are meant to stop.</p>
       <div class="proof-head">
         <h2 id="proof-heading" class="section-title">Ten-second proof</h2>
         <div class="proof-controls">
           <span id="proof-position" class="proof-position mono">1 / 13 hidden attacks</span>
+          <button type="button" id="btn-judge-demo" class="btn btn-primary" aria-pressed="false" aria-describedby="judge-proof-live">Run 30s Judge Demo</button>
           <button type="button" id="btn-proof-next" class="btn btn-primary">Next hidden attack</button>
           <button type="button" id="btn-proof-inspect" class="btn btn-secondary">Open in inspector</button>
         </div>
+      </div>
+
+      <div id="judge-proof" class="judge-proof" aria-live="polite" aria-atomic="true" data-state="ready">
+        <strong id="judge-proof-title">Judge proof ready</strong>
+        <p id="judge-proof-live">Run the demo to score the real corpus with the live engine and walk through the hidden attacks it catches.</p>
       </div>
 
       <div class="hero-decision">

@@ -14,7 +14,9 @@ Agent sandboxes often guard tool calls with a keyword filter or by checking the 
 
 ## The ten-second proof
 
-The top of the page cycles through the 13 attacks in the corpus that both baselines let through. For each one it shows the raw call, the three verdicts side by side (keyword regex, first-word gate, CapGate), and a decision trace: the raw call, each unwrapped layer with its depth, the rule that fired on the layer that tripped it, and the final decision. One click opens the same call in the inspector, where you can edit it or change the policy and watch the verdict update.
+The top of the page states the core problem in one sentence: guards that inspect only raw text or the first word miss nested commands. The **Run 30s Judge Demo** button replays a 30 second guided pass through the hidden attacks, while its live proof card reports the current case verdict, risk score and corpus metrics computed by the real engine. Nothing in the card is hardcoded: the benchmark is rerun from the corpus when the demo starts.
+
+The page also cycles through the 13 attacks in the corpus that both baselines let through. For each one it shows the raw call, the three verdicts side by side (keyword regex, first-word gate, CapGate), and a decision trace: the raw call, each unwrapped layer with its depth, the rule that fired on the layer that tripped it, and the final decision. One click opens the same call in the inspector, where you can edit it or change the policy and watch the verdict update.
 
 ## What is in the studio
 

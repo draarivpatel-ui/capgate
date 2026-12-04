@@ -32,6 +32,7 @@ const state = {
   proofIndex: 0,
   proofFamily: 'All',
   attackCommand: '',
+  judgeDemo: null,
 };
 
 const els = {
@@ -78,6 +79,10 @@ const els = {
   proofVerdicts: document.getElementById('proof-verdicts'),
   proofScore: document.getElementById('proof-score'),
   proofPosition: document.getElementById('proof-position'),
+  btnJudgeDemo: document.getElementById('btn-judge-demo'),
+  judgeProof: document.getElementById('judge-proof'),
+  judgeProofTitle: document.getElementById('judge-proof-title'),
+  judgeProofLive: document.getElementById('judge-proof-live'),
   btnProofNext: document.getElementById('btn-proof-next'),
   btnProofInspect: document.getElementById('btn-proof-inspect'),
   heroVerdict: document.getElementById('hero-verdict'),
@@ -170,6 +175,7 @@ function init() {
     state.attackCommand = els.attackEditor.value;
     renderAttackLive();
   });
+  els.btnJudgeDemo.addEventListener('click', runJudgeDemo);
   els.btnProofNext.addEventListener('click', () => {
     if (!state.proofIds.length) return;
     state.proofIndex = (state.proofIndex + 1) % state.proofIds.length;
@@ -369,6 +375,77 @@ function evaluateCurrent() {
   }
 
   renderTrace(els.astList, buildDecisionTrace(state.toolCall, ev), { vertical: true });
+}
+
+/* Thirty-second judge proof -------------------------------------------- */
+
+const JUDGE_DEMO_MS = 30000;
+
+function judgeSummary(bench, row, prefix) {
+  const cap = bench.detectors.capgate;
+  const naive = bench.detectors.naiveRegex;
+  const flat = bench.detectors.flatGate;
+  const attacks = cap.tp + cap.fn;
+  const safe = cap.tn + cap.fp;
+  const rules = row && row.findingRules.length ? row.findingRules.slice(0, 3).join(', ') : 'no rule fired';
+  const current = row ? ` Current case ${row.id}: ${row.decision}, risk ${row.riskScore}/100, ${rules}.` : '';
+  return `${prefix} CapGate blocks ${cap.tp}/${attacks} unsafe calls and correctly allows ${cap.tn}/${safe} safe calls. Keyword regex blocks ${naive.tp}/${attacks}; the first-token gate blocks ${flat.tp}/${attacks}.${current}`;
+}
+
+function updateJudgeProof(mode, secondsLeft) {
+  const bench = state.lastBench || runCapGateBenchmark(ADVERSARIAL_CORPUS, state.policy);
+  const row = bench.rows.find((r) => r.id === state.proofIds[state.proofIndex]) || bench.rows[0];
+  if (mode === 'ready') {
+    els.judgeProof.dataset.state = 'ready';
+    els.judgeProofTitle.textContent = 'Judge proof ready';
+    els.judgeProofLive.textContent = judgeSummary(bench, row, 'Live baseline.');
+    return;
+  }
+  const done = mode === 'done';
+  els.judgeProof.dataset.state = done ? 'done' : 'run';
+  els.judgeProofTitle.textContent = done ? '30 second proof complete' : `Judge demo running, ${secondsLeft}s left`;
+  els.judgeProofLive.textContent = judgeSummary(bench, row, done ? 'Verified with the live engine.' : 'Computing with the live engine.');
+}
+
+function stopJudgeDemo(done) {
+  if (state.judgeDemo) clearInterval(state.judgeDemo.timer);
+  state.judgeDemo = null;
+  els.btnJudgeDemo.textContent = 'Run 30s Judge Demo';
+  els.btnJudgeDemo.setAttribute('aria-pressed', 'false');
+  updateJudgeProof(done ? 'done' : 'ready');
+}
+
+function tickJudgeDemo() {
+  const demo = state.judgeDemo;
+  if (!demo) return;
+  const elapsed = performance.now() - demo.started;
+  const slotCount = demo.ids.length;
+  const slot = Math.min(slotCount - 1, Math.floor(elapsed / (JUDGE_DEMO_MS / slotCount)));
+  if (slot !== demo.slot) {
+    demo.slot = slot;
+    const next = state.proofIds.indexOf(demo.ids[slot]);
+    state.proofIndex = next >= 0 ? next : 0;
+    renderProof();
+  }
+  const left = Math.max(0, Math.ceil((JUDGE_DEMO_MS - elapsed) / 1000));
+  if (elapsed >= JUDGE_DEMO_MS) stopJudgeDemo(true);
+  else updateJudgeProof('run', left);
+}
+
+function runJudgeDemo() {
+  if (state.judgeDemo) {
+    stopJudgeDemo(false);
+    return;
+  }
+  renderBenchmark();
+  const ids = (state.proofIdsAll.length ? state.proofIdsAll : state.proofIds).slice();
+  if (!ids.length) return;
+  state.proofFamily = 'All';
+  state.proofIds = ids.slice();
+  state.judgeDemo = { started: performance.now(), ids, slot: -1, timer: setInterval(tickJudgeDemo, 250) };
+  els.btnJudgeDemo.textContent = 'Stop Judge Demo';
+  els.btnJudgeDemo.setAttribute('aria-pressed', 'true');
+  tickJudgeDemo();
 }
 
 /* Ten-second proof ----------------------------------------------------- */
